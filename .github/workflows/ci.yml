@@ -1,0 +1,190 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck (DOM + Node-only strict targets)
+        run: npm run typecheck
+
+      - name: Build dual ESM + CJS
+        run: npm run build
+
+      - name: Run full test suite
+        run: npm test
+
+      - name: Verify zero .map files, zero node:* imports, and zero TS 5.7+ Uint8Array< in dist/
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+              e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]
+            );
+            const files = walk('dist');
+            const maps = files.filter((f) => f.endsWith('.map'));
+            if (maps.length) throw new Error('Found .map files: ' + maps.join(', '));
+            for (const jsFile of files.filter((f) => f.endsWith('.js'))) {
+              const src = fs.readFileSync(jsFile, 'utf8');
+              if (/(?:from|require)\s*\(?['\"]node:/.test(src)) {
+                throw new Error('Unexpected node:* import in ' + jsFile);
+              }
+            }
+            for (const dtsFile of files.filter((f) => f.endsWith('.d.ts'))) {
+              const dts = fs.readFileSync(dtsFile, 'utf8');
+              if (dts.includes('Uint8Array<')) {
+                throw new Error('Unexpected TS 5.7+ Uint8Array< generic in ' + dtsFile);
+              }
+            }
+            console.log('Zero .map files, zero node:* runtime imports, and clean .d.ts verified');
+          "
+
+      - name: Verify packed tarball ESM, CJS (all 6 subpaths), and Node-only + DOM strict declarations
+        run: |
+          TARBALL="$(pwd)/$(npm pack --silent | tail -n 1)"
+          TMPDIR_ESM="$(mktemp -d)"
+          TMPDIR_CJS="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR_ESM" "$TMPDIR_CJS"' EXIT
+
+          # 1. ESM strict verification (Node-only + DOM targets)
+          cd "$TMPDIR_ESM"
+          npm init -y --silent >/dev/null
+          npm pkg set type=module
+          npm install --no-audit --no-fund "$TARBALL" typescript@^5.8.0 @types/node@^22.10.0
+
+          cat <<'EOF' > verify.ts
+          import * as rootPkg from "@paymos/qwik";
+          import {
+            PAYMOS_API_BASE_URL,
+            PAYMOS_DEPOSIT_NETWORKS,
+            PAYMOS_WITHDRAWAL_NETWORKS,
+            PAYMOS_FIAT_CURRENCIES,
+            PAYMOS_WEBHOOK_EVENTS,
+          } from "@paymos/qwik/catalog";
+          import {
+            validateCheckoutUrl,
+            buildCheckoutLinkProps,
+            formatPaymosAmount,
+          } from "@paymos/qwik/checkout";
+          import { createProblemDetails, createProblemResponse } from "@paymos/qwik/problem";
+          import { PaymosClient, createPaymosClientFromEnv, signPaymosRequest } from "@paymos/qwik/client";
+          import {
+            createPaymosCsrfGuard,
+            createPaymosWebhookHandler,
+            createPaymosWebWebhookHandler,
+            verifyPaymosWebhookSignature,
+          } from "@paymos/qwik/webhooks";
+
+          if (rootPkg.PAYMOS_API_BASE_URL !== "https://api.paymos.io") throw new Error("root base url");
+          if (PAYMOS_API_BASE_URL !== "https://api.paymos.io") throw new Error("base url");
+          if (PAYMOS_DEPOSIT_NETWORKS.length !== 13) throw new Error("deposit networks");
+          if (PAYMOS_WITHDRAWAL_NETWORKS.length !== 11) throw new Error("withdrawal networks");
+          if (PAYMOS_FIAT_CURRENCIES.length !== 45) throw new Error("fiat currencies");
+          if (PAYMOS_WEBHOOK_EVENTS.length !== 18) throw new Error("webhook events");
+          if (!validateCheckoutUrl("https://checkout.paymos.io/invoice/inv_ci_1").valid) {
+            throw new Error("checkout url");
+          }
+          if (formatPaymosAmount("0.015", "XAUT") !== "0.015000") throw new Error("xaut format");
+          const props = buildCheckoutLinkProps({
+            paymentUrl: "https://pay.paymos.io/i/inv_ci_1",
+            amount: "10",
+            currency: "USD",
+          });
+          if (props.rel !== "noopener noreferrer") throw new Error("rel");
+          const problem = createProblemDetails({
+            status: 400,
+            code: "validation_error",
+            title: "Bad Request",
+            detail: "Invalid payload.",
+          });
+          const res = createProblemResponse(problem);
+          if (res.status !== 400) throw new Error("problem response");
+          const handler = createPaymosWebhookHandler({ secret: "whsec_ci", onEvent: () => undefined });
+          const webHandler = createPaymosWebWebhookHandler({ secret: "whsec_ci", onEvent: () => undefined });
+          const csrfGuard = createPaymosCsrfGuard({ webhookPaths: ["/api/paymos/webhook"] });
+          if (typeof handler !== "function" || typeof webHandler !== "function" || typeof csrfGuard !== "function") {
+            throw new Error("webhook handlers");
+          }
+          void PaymosClient;
+          void createPaymosClientFromEnv;
+          void signPaymosRequest;
+          void verifyPaymosWebhookSignature;
+          console.log("PACKED_ESM_VERIFIED");
+          EOF
+
+          npx tsc --noEmit --strict --skipLibCheck false --exactOptionalPropertyTypes --target ES2022 --lib ES2022 --types node --module NodeNext --moduleResolution NodeNext verify.ts
+          npx tsc --strict --skipLibCheck false --exactOptionalPropertyTypes --target ES2022 --lib ES2022,DOM --module NodeNext --moduleResolution NodeNext verify.ts
+          node verify.js
+
+          # 2. CommonJS verification across all 6 subpath exports
+          cd "$TMPDIR_CJS"
+          npm init -y --silent >/dev/null
+          npm install --no-audit --no-fund "$TARBALL" typescript@^5.8.0 @types/node@^22.10.0
+
+          cat <<'EOF' > verify-cjs.ts
+          import * as rootPkg from "@paymos/qwik";
+          import * as clientPkg from "@paymos/qwik/client";
+          import * as webhooksPkg from "@paymos/qwik/webhooks";
+          import * as checkoutPkg from "@paymos/qwik/checkout";
+          import * as catalogPkg from "@paymos/qwik/catalog";
+          import * as problemPkg from "@paymos/qwik/problem";
+
+          if (rootPkg.PAYMOS_API_BASE_URL !== "https://api.paymos.io") throw new Error("cjs root");
+          if (typeof clientPkg.PaymosClient !== "function") throw new Error("cjs client");
+          if (typeof webhooksPkg.createPaymosWebhookHandler !== "function") throw new Error("cjs webhooks");
+          if (typeof webhooksPkg.createPaymosCsrfGuard !== "function") throw new Error("cjs csrf");
+          if (checkoutPkg.formatPaymosAmount("47", "USD") !== "47.00") throw new Error("cjs checkout");
+          if (catalogPkg.PAYMOS_FIAT_CURRENCIES.length !== 45) throw new Error("cjs catalog");
+          if (typeof problemPkg.createProblemResponse !== "function") throw new Error("cjs problem");
+          console.log("PACKED_CJS_TS_VERIFIED");
+          EOF
+
+          npx tsc --noEmit --strict --skipLibCheck false --exactOptionalPropertyTypes --target ES2022 --lib ES2022 --types node --module CommonJS --moduleResolution Node verify-cjs.ts
+          npx tsc --strict --skipLibCheck false --exactOptionalPropertyTypes --target ES2022 --lib ES2022 --types node --module Node16 --moduleResolution Node16 verify-cjs.ts
+          node verify-cjs.js
+
+          cat <<'EOF' > verify.cjs
+          const rootPkg = require("@paymos/qwik");
+          const clientPkg = require("@paymos/qwik/client");
+          const webhooksPkg = require("@paymos/qwik/webhooks");
+          const checkoutPkg = require("@paymos/qwik/checkout");
+          const catalogPkg = require("@paymos/qwik/catalog");
+          const problemPkg = require("@paymos/qwik/problem");
+
+          if (rootPkg.PAYMOS_API_BASE_URL !== "https://api.paymos.io") throw new Error("require root");
+          if (typeof clientPkg.createPaymosClientFromEnv !== "function") throw new Error("require client");
+          if (typeof webhooksPkg.createPaymosCsrfGuard !== "function") throw new Error("require webhooks");
+          if (!checkoutPkg.validateCheckoutUrl("https://checkout.paymos.io/invoice/inv_cjs_1").valid) throw new Error("require checkout");
+          if (catalogPkg.PAYMOS_DEPOSIT_NETWORKS.length !== 13) throw new Error("require catalog");
+          if (problemPkg.toProblemDetails(new Error("boom")).status !== 500) throw new Error("require problem");
+          console.log("PACKED_CJS_REQUIRE_VERIFIED");
+          EOF
+
+          node verify.cjs
+
+      - name: Verify npm pack dry-run
+        run: npm pack --dry-run

@@ -1,0 +1,160 @@
+{
+  "name": "@paymos/qwik",
+  "version": "1.0.0",
+  "description": "Official Qwik & Qwik City integration for Paymos custodial crypto payment processing — pure Web Crypto HMAC-SHA256 Merchant API v1 client, Qwik City onPost webhook handler with RFC 9457 Problem Details and bounded deduplication, and browser-safe resumable checkout helpers for USDT, USDC, USD1, DAI, and gold-backed XAUT.",
+  "keywords": [
+    "qwik",
+    "qwik-city",
+    "qwik-router",
+    "paymos",
+    "payments",
+    "crypto",
+    "stablecoins",
+    "usdt",
+    "usdc",
+    "usd1",
+    "dai",
+    "xaut",
+    "webhooks",
+    "hmac",
+    "rfc9457",
+    "edge",
+    "cloudflare-workers",
+    "typescript"
+  ],
+  "homepage": "https://paymos.io/docs/server-sdks",
+  "bugs": {
+    "url": "https://github.com/Paymos-labs/qwik-paymos/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Paymos-labs/qwik-paymos.git"
+  },
+  "license": "MIT",
+  "author": "Alex Volkov <alex@paymos.io>",
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "client": [
+        "./dist/cjs/client.d.ts"
+      ],
+      "webhooks": [
+        "./dist/cjs/webhooks.d.ts"
+      ],
+      "checkout": [
+        "./dist/cjs/checkout.d.ts"
+      ],
+      "catalog": [
+        "./dist/cjs/catalog.d.ts"
+      ],
+      "problem": [
+        "./dist/cjs/problem.d.ts"
+      ]
+    }
+  },
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./client": {
+      "import": {
+        "types": "./dist/esm/client.d.ts",
+        "default": "./dist/esm/client.js"
+      },
+      "require": {
+        "types": "./dist/cjs/client.d.ts",
+        "default": "./dist/cjs/client.js"
+      }
+    },
+    "./webhooks": {
+      "import": {
+        "types": "./dist/esm/webhooks.d.ts",
+        "default": "./dist/esm/webhooks.js"
+      },
+      "require": {
+        "types": "./dist/cjs/webhooks.d.ts",
+        "default": "./dist/cjs/webhooks.js"
+      }
+    },
+    "./checkout": {
+      "import": {
+        "types": "./dist/esm/checkout.d.ts",
+        "default": "./dist/esm/checkout.js"
+      },
+      "require": {
+        "types": "./dist/cjs/checkout.d.ts",
+        "default": "./dist/cjs/checkout.js"
+      }
+    },
+    "./catalog": {
+      "import": {
+        "types": "./dist/esm/catalog.d.ts",
+        "default": "./dist/esm/catalog.js"
+      },
+      "require": {
+        "types": "./dist/cjs/catalog.d.ts",
+        "default": "./dist/cjs/catalog.js"
+      }
+    },
+    "./problem": {
+      "import": {
+        "types": "./dist/esm/problem.d.ts",
+        "default": "./dist/esm/problem.js"
+      },
+      "require": {
+        "types": "./dist/cjs/problem.d.ts",
+        "default": "./dist/cjs/problem.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node-types.json --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
+  },
+  "peerDependencies": {
+    "@builder.io/qwik": ">=1.5.0 <3.0.0",
+    "@builder.io/qwik-city": ">=1.5.0 <3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@builder.io/qwik": {
+      "optional": true
+    },
+    "@builder.io/qwik-city": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@builder.io/qwik": "^1.20.5",
+    "@builder.io/qwik-city": "^1.20.5",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
