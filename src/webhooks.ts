@@ -194,6 +194,20 @@ function normalizeSecrets(
   return unique.length > 0 ? unique : null;
 }
 
+function inferExpectedIsTestFromWebhookSecret(secret: string | null | undefined): boolean | null {
+  if (typeof secret !== "string") {
+    return null;
+  }
+  const trimmed = secret.trim();
+  if (trimmed.startsWith("whsec_live_")) {
+    return false;
+  }
+  if (trimmed.startsWith("whsec_test_")) {
+    return true;
+  }
+  return null;
+}
+
 function getRawBodyByteLength(rawBody: string | Uint8Array): number {
   return typeof rawBody === "string" ? utf8ByteLength(rawBody) : rawBody.byteLength;
 }
@@ -1407,11 +1421,12 @@ export function createPaymosWebWebhookHandler<TData = Record<string, unknown>>(
     }
 
     // 7. Constant-time Web Crypto HMAC verification + strict UTF-8/JSON/envelope validation.
+    const normalizedSecrets = normalizeSecrets(resolvedSecret, resolvedPreviousSecret);
     let verified: VerifyAndParsePaymosWebhookResult<TData>;
     try {
       verified = await verifyAndParsePaymosWebhook<TData>({
-        secret: resolvedSecret,
-        previousSecret: resolvedPreviousSecret,
+        secret: normalizedSecrets ?? resolvedSecret,
+        previousSecret: normalizedSecrets ? undefined : resolvedPreviousSecret,
         signatureHeader,
         rawBody: rawBytes,
         nowSeconds,
@@ -1428,6 +1443,21 @@ export function createPaymosWebWebhookHandler<TData = Record<string, unknown>>(
     }
 
     const { event, verification } = verified;
+
+    // 7b. Enforce explicit signing-secret prefix (`whsec_live_` / `whsec_test_`) vs strict boolean
+    //     `data.is_test` strictly BEFORE deduplication acquisition and downstream dispatch.
+    const matchedSecret = normalizedSecrets?.[verification.matchedSecretIndex];
+    const expectedIsTest = inferExpectedIsTestFromWebhookSecret(matchedSecret);
+    if (expectedIsTest !== null) {
+      const dataObj = event.data as Record<string, unknown>;
+      if (
+        !Object.prototype.hasOwnProperty.call(dataObj, "is_test") ||
+        typeof dataObj.is_test !== "boolean" ||
+        dataObj.is_test !== expectedIsTest
+      ) {
+        return buildWebhookProblemResponse("environment_mismatch");
+      }
+    }
 
     // 8. Deduplicate on signed event.event_id (never unsigned headers).
     let claimed = false;

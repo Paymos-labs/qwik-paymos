@@ -897,4 +897,163 @@ describe("Qwik City Webhook Handler (onPost: RequestHandler) & Security Invarian
     expect(allowedOther.status).toBe(200);
     expect(JSON.parse(allowedOther.body)).toEqual({ ok: true });
   });
+
+  it("R10-A5-07: enforces explicit whsec_live_/whsec_test_ matched secret prefix vs strict boolean data.is_test BEFORE dedupStore.tryStart and onEvent", async () => {
+    let tryStartCalls = 0;
+    let onEventCalls = 0;
+    const baseStore = new InMemoryWebhookDedupStore();
+    const spyStore = {
+      tryStart(eventId: string) {
+        tryStartCalls += 1;
+        return baseStore.tryStart(eventId);
+      },
+      markProcessed(eventId: string) {
+        return baseStore.markProcessed(eventId);
+      },
+      release(eventId: string) {
+        return baseStore.release(eventId);
+      },
+    };
+
+    const liveHandler = createPaymosWebhookHandler({
+      secret: "whsec_live_qwik_prod",
+      nowSeconds: NOW,
+      dedupStore: spyStore,
+      onEvent: () => {
+        onEventCalls += 1;
+      },
+    });
+
+    const postSigned = async (
+      handler: (ev: QwikRequestEventLike) => Promise<void>,
+      signingSecret: string,
+      data: Record<string, unknown>,
+      eventId = "evt_qwik_env",
+      env?: QwikEnvGetter,
+    ) => {
+      const body = JSON.stringify({
+        event_id: eventId,
+        event_type: "invoice.paid",
+        version: 1,
+        occurred_at: NOW,
+        data,
+      });
+      const signed = await signPaymosWebhook({ secret: signingSecret, timestamp: NOW, rawBody: body });
+      return invokeQwikHandler(
+        handler,
+        new Request("https://merchant.example/api/paymos/webhook", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [PAYMOS_WEBHOOK_SIGNATURE_HEADER]: signed.header,
+          },
+          body,
+        }),
+        env,
+      );
+    };
+
+    // 1. whsec_live_* rejects true, missing, null, string, number BEFORE dedupStore.tryStart and onEvent
+    for (const badData of [
+      { invoice_id: "inv_1", is_test: true },
+      { invoice_id: "inv_2" },
+      { invoice_id: "inv_3", is_test: null },
+      { invoice_id: "inv_4", is_test: "false" },
+      { invoice_id: "inv_5", is_test: 0 },
+      { invoice_id: "inv_6", is_test: 1 },
+    ]) {
+      const res = await postSigned(liveHandler, "whsec_live_qwik_prod", badData);
+      expect(res.status).toBe(403);
+      expect(res.headers.get("content-type")).toBe("application/problem+json; charset=utf-8");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.json()).toEqual({
+        type: "https://paymos.io/docs/errors/codes#environment_mismatch",
+        title: "Forbidden",
+        status: 403,
+        detail: "Webhook event environment does not match the signing secret environment.",
+        code: "environment_mismatch",
+      });
+    }
+    expect(tryStartCalls).toBe(0);
+    expect(onEventCalls).toBe(0);
+
+    const liveOk = await postSigned(
+      liveHandler,
+      "whsec_live_qwik_prod",
+      { invoice_id: "inv_ok", is_test: false },
+      "evt_qwik_live_ok",
+    );
+    expect(liveOk.status).toBe(200);
+    expect(tryStartCalls).toBe(1);
+    expect(onEventCalls).toBe(1);
+
+    // 2. Rotated env secrets (PAYMOS_WEBHOOK_SECRET=whsec_live_*, PAYMOS_WEBHOOK_PREVIOUS_SECRET=whsec_test_*)
+    //    enforce the EXACT matched secret's prefix before dedup
+    let rotTryStarts = 0;
+    let rotEvents = 0;
+    const rotBase = new InMemoryWebhookDedupStore();
+    const rotHandler = createPaymosWebhookHandler({
+      nowSeconds: NOW,
+      dedupStore: {
+        tryStart: (id) => {
+          rotTryStarts += 1;
+          return rotBase.tryStart(id);
+        },
+        markProcessed: (id) => rotBase.markProcessed(id),
+        release: (id) => rotBase.release(id),
+      },
+      onEvent: () => {
+        rotEvents += 1;
+      },
+    });
+
+    const rotEnv = makeEnv({
+      PAYMOS_WEBHOOK_SECRET: "whsec_live_qwik_new",
+      PAYMOS_WEBHOOK_PREVIOUS_SECRET: "whsec_test_qwik_old",
+    });
+
+    const rotBad = await postSigned(
+      rotHandler,
+      "whsec_test_qwik_old",
+      { invoice_id: "inv_rot", is_test: false },
+      "evt_qwik_rot_bad",
+      rotEnv,
+    );
+    expect(rotBad.status).toBe(403);
+    expect(rotTryStarts).toBe(0);
+    expect(rotEvents).toBe(0);
+
+    const rotOkPrev = await postSigned(
+      rotHandler,
+      "whsec_test_qwik_old",
+      { invoice_id: "inv_rot", is_test: true },
+      "evt_qwik_rot_prev_ok",
+      rotEnv,
+    );
+    expect(rotOkPrev.status).toBe(200);
+    const rotOkNew = await postSigned(
+      rotHandler,
+      "whsec_live_qwik_new",
+      { invoice_id: "inv_rot", is_test: false },
+      "evt_qwik_rot_new_ok",
+      rotEnv,
+    );
+    expect(rotOkNew.status).toBe(200);
+    expect(rotTryStarts).toBe(2);
+    expect(rotEvents).toBe(2);
+
+    // 3. Generic unprefixed whsec_* remains backwards compatible without data.is_test
+    const genericOk = await postSigned(
+      createPaymosWebhookHandler({
+        secret: "whsec_generic_qwik",
+        nowSeconds: NOW,
+        onEvent: () => undefined,
+      }),
+      "whsec_generic_qwik",
+      { invoice_id: "inv_gen" },
+      "evt_qwik_gen",
+    );
+    expect(genericOk.status).toBe(200);
+  });
 });

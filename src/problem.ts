@@ -42,6 +42,7 @@ export type PaymosWebhookErrorCode =
   | "malformed_header"
   | "timestamp_skew"
   | "invalid_signature"
+  | "environment_mismatch"
   | "invalid_utf8"
   | "invalid_json"
   | "unsafe_json_payload"
@@ -57,7 +58,7 @@ export type PaymosWebhookErrorStage =
   | "validation"
   | "handler";
 
-export type PaymosWebhookHttpStatus = 400 | 401 | 405 | 408 | 413 | 415 | 500 | 503;
+export type PaymosWebhookHttpStatus = 400 | 401 | 403 | 405 | 408 | 413 | 415 | 500 | 503;
 
 const REDACTED = "[REDACTED]";
 const MAX_DECODE_PASSES = 6;
@@ -882,6 +883,13 @@ const WEBHOOK_PROBLEM_SPECS: Readonly<Record<PaymosWebhookErrorCode, WebhookProb
     code: "invalid_signature",
     detail: "Webhook signature verification failed.",
     stage: "signature",
+  },
+  environment_mismatch: {
+    status: 403,
+    title: "Forbidden",
+    code: "environment_mismatch",
+    detail: "Webhook event environment does not match the signing secret environment.",
+    stage: "validation",
   },
   invalid_utf8: {
     status: 400,

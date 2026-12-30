@@ -1,6 +1,6 @@
 {
   "name": "@paymos/qwik",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Official Qwik & Qwik City integration for Paymos custodial crypto payment processing — pure Web Crypto HMAC-SHA256 Merchant API v1 client, Qwik City onPost webhook handler with RFC 9457 Problem Details and bounded deduplication, and browser-safe resumable checkout helpers for USDT, USDC, USD1, DAI, and gold-backed XAUT.",
   "keywords": [
     "qwik",
