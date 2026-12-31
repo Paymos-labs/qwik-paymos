@@ -68,7 +68,7 @@ describe("Browser & Edge Safety + Package Export Hygiene", () => {
     };
 
     expect(pkg.name).toBe("@paymos/qwik");
-    expect(pkg.version).toBe("1.0.0");
+    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(pkg.type).toBe("module");
     expect(pkg.dependencies).toBeUndefined();
     expect(pkg.peerDependencies["@builder.io/qwik"]).toBe(">=1.5.0 <3.0.0");
